@@ -42,6 +42,23 @@ ol.hist{margin:0;padding-left:24px;display:flex;flex-direction:column;gap:4px;fo
 .namebtn{appearance:none;background:none;border:0;padding:0;font:inherit;font-weight:700;cursor:pointer;text-align:left}
 .namebtn:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 tr.sel td{background:rgba(255,181,71,.12)}
+/* Person von Hand eintragen / Herzen bearbeiten */
+.panelhead{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.editor{display:flex;flex-direction:column;gap:12px;padding:14px;border:1px solid var(--line);border-radius:14px}
+.editor[hidden]{display:none}
+.editor .edrow{display:grid;grid-template-columns:minmax(0,1fr) 90px;gap:10px}
+.editor .edname{font-size:20px;font-weight:700}
+.editor .seg{display:flex;gap:8px}
+.editor .seg .btn[aria-pressed="true"]{background:var(--teal);color:#0E1E1C;border-color:transparent}
+.editor .hint{font-size:13px;color:var(--amber)}
+.editor .hint:empty{display:none}
+.edgroup{display:flex;flex-direction:column;gap:6px}
+.songs{display:flex;flex-wrap:wrap;gap:6px}
+.songbtn{appearance:none;border:1px solid var(--line);background:transparent;color:var(--text);border-radius:999px;padding:5px 11px;font:inherit;font-size:13px;cursor:pointer;text-align:left}
+.songbtn small{color:var(--muted);margin-left:3px}
+.songbtn[aria-pressed="true"]{background:var(--pink);border-color:transparent;color:#fff}
+.songbtn[aria-pressed="true"] small{color:rgba(255,255,255,.8)}
+.songbtn:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 </style>
 </head>
 <body>
@@ -83,7 +100,8 @@ tr.sel td{background:rgba(255,181,71,.12)}
   </section>
   <div class="grid">
     <section class="panel">
-      <h2>Singles</h2>
+      <div class="panelhead"><h2>Singles</h2><button class="btn small" data-act="addp">+ Person eintragen</button></div>
+      <div class="editor" id="editor" hidden></div>
       <div class="tablewrap"><table id="people"></table></div>
     </section>
     <div style="display:flex;flex-direction:column;gap:18px;min-width:0">
@@ -107,7 +125,9 @@ tr.sel td{background:rgba(255,181,71,.12)}
 <script src="songs.js"></script>
 <script src="app.js"></script>
 <script>
-const { SONGS, SONG, Store, analyze, computeDraw, computeManual, computeUndo, botUpdates, castOf, esc, displayName } = LD;
+const { SONGS, SONG, Store, analyze, computeDraw, computeManual, computeUndo, botUpdates, castOf, esc, displayName, newId, CFG } = LD;
+const MIN = CFG.minLikes || 10;
+let ed = null; // Editor „Person eintragen / Herzen“: { id: null (neu) | "p…" (bestehend), first, initial, g, likes: Set }
 let forceType = null;
 let pick = [];
 const $ = (s) => document.querySelector(s);
@@ -118,6 +138,9 @@ $("#links").innerHTML = `<a href="${url("leinwand.html")}" target="_blank">Leinw
 Store.subscribe((ev) => { EV = ev; render(); });
 
 function render() {
+  // Wird die gerade bearbeitete Person woanders gelöscht, Editor schließen.
+  if (ed && ed.id && !(EV.people || {})[ed.id]) { ed = null; $("#editor").hidden = true; $("#editor").innerHTML = ""; }
+  $("[data-act=addp]").disabled = !!ed;
   const A = analyze(EV);
   const w = A.all.filter((p) => p.g === "w"), m = A.all.filter((p) => p.g === "m");
   const swiping = A.all.filter((p) => !p.ready).length;
@@ -157,8 +180,9 @@ function render() {
   $("#people").innerHTML = `<tr><th>Name</th><th>Status</th><th class="n">♥</th><th></th></tr>` + rows.map((p) => {
     const st = !p.ready ? `<span class="st wait">swipt</span>` : p.sung ? `<span class="st sung">gesungen${p.sung > 1 ? " ×" + p.sung : ""}</span>` : `<span class="st ready">im Pool</span>`;
     const sel = pick.includes(p.id);
-    return `<tr class="${p.away ? "away" : ""} ${sel ? "sel" : ""}"><td><button class="namebtn ${p.g}" data-act="pick" data-id="${p.id}" aria-pressed="${sel}">${sel ? "✓ " : ""}${esc(displayName(p))}</button>${p.test ? ` <span class="tag">Test</span>` : ""}</td><td>${p.away ? `<span class="st">abwesend</span>` : st}</td><td class="n">${p.likes.size}</td>
-      <td><div class="row-actions"><button class="btn small ghost" data-act="away" data-id="${p.id}">${p.away ? "zurück" : "abwesend"}</button>
+    return `<tr class="${p.away ? "away" : ""} ${sel ? "sel" : ""}"><td><button class="namebtn ${p.g}" data-act="pick" data-id="${p.id}" aria-pressed="${sel}">${sel ? "✓ " : ""}${esc(displayName(p))}</button>${p.test ? ` <span class="tag">Test</span>` : ""}${p.manual ? ` <span class="tag">von Hand</span>` : ""}</td><td>${p.away ? `<span class="st">abwesend</span>` : st}</td><td class="n">${p.likes.size}</td>
+      <td><div class="row-actions"><button class="btn small ghost" data-act="hearts" data-id="${p.id}" ${ed ? "disabled" : ""}>Herzen</button>
+      <button class="btn small ghost" data-act="away" data-id="${p.id}">${p.away ? "zurück" : "abwesend"}</button>
       <button class="btn small ghost danger" data-act="del" data-id="${p.id}" aria-label="entfernen">✕</button></div></td></tr>`;
   }).join("") || `<tr><td colspan="4" class="muted">Noch niemand eingecheckt.</td></tr>`;
 
@@ -181,6 +205,82 @@ function render() {
     `<tr style="${A.used.has(x.s.id) ? "opacity:.4" : ""}"><td>${esc(x.s.t)}${A.used.has(x.s.id) ? ` <span class="tag">gesungen</span>` : ""}</td>
      <td class="n">${x.w}<span class="bar" style="width:${(x.w / max) * 40}px;background:var(--amber)"></span></td>
      <td class="n">${x.m}<span class="bar" style="width:${(x.m / max) * 40}px;background:var(--teal)"></span></td></tr>`).join("");
+}
+
+// ---------- Person von Hand eintragen / Herzen bearbeiten ----------
+// Der Editor wird bewusst NICHT von render() neu gezeichnet: sonst gingen
+// halb getippte Namen verloren, sobald jemand anderes eincheckt.
+// Zustand steht oben in `ed`.
+
+function openEditor(id) {
+  const p = id ? (EV.people || {})[id] : null;
+  if (id && !p) return;
+  ed = { id: id || null, first: "", initial: "", g: p ? p.g : null,
+         likes: new Set(p ? Object.keys(p.likes || {}).filter((s) => SONG[s]) : []) };
+  const kopf = p
+    ? `<div><div class="plabel">Herzen bearbeiten</div><div class="edname ${p.g}">${esc(displayName(p))}</div></div>
+       ${p.ready ? "" : `<p class="hint">Swipt evtl. noch auf dem Handy. Wird das Handy später fertig, ersetzt es diese Herzen.</p>`}`
+    : `<div class="plabel">Person eintragen</div>
+       <div class="edrow">
+         <div><label for="edFirst">Vorname</label><input id="edFirst" type="text" maxlength="20" autocomplete="off"></div>
+         <div><label for="edInitial">Nachname</label><input id="edInitial" type="text" maxlength="3" placeholder="M" autocomplete="off"></div>
+       </div>
+       <div class="seg">
+         <button class="btn small" data-act="edg" data-g="w" aria-pressed="false">Frau</button>
+         <button class="btn small" data-act="edg" data-g="m" aria-pressed="false">Mann</button>
+       </div>
+       <p class="hint" id="edDup"></p>`;
+  const btn = (s) => `<button class="songbtn" data-act="edsong" data-sid="${esc(s.id)}" aria-pressed="${ed.likes.has(s.id)}">${esc(s.t)}<small>${esc(s.a)}</small></button>`;
+  const liste = [...new Set(SONGS.map((s) => s.cat))].map((c) =>
+    `<div class="edgroup"><span class="plabel">${esc(c)}</span><div class="songs">${SONGS.filter((s) => s.cat === c).map(btn).join("")}</div></div>`).join("");
+  const box = $("#editor");
+  box.innerHTML = `${kopf}${liste}
+    <div class="controls" style="align-items:center">
+      <button class="btn small primary" data-act="edsave">Speichern</button>
+      <button class="btn small ghost" data-act="edclose">Abbrechen</button>
+      <span class="pill" id="edCount"></span>
+    </div>`;
+  box.hidden = false;
+  if (!p) { ["edFirst", "edInitial"].forEach((i) => $("#" + i).addEventListener("input", edCheck)); $("#edFirst").focus(); }
+  else box.scrollIntoView({ block: "nearest" });
+  edCheck(); render();
+}
+
+function closeEditor() { ed = null; const box = $("#editor"); box.hidden = true; box.innerHTML = ""; render(); }
+
+// Gleiche Aufbereitung wie beim Check-in auf dem Handy (index.html)
+function edName() {
+  const f = ($("#edFirst").value || "").trim().replace(/\s+/g, " ");
+  const i = ($("#edInitial").value || "").trim().replace(/[^A-Za-zÄÖÜäöüß]/g, "");
+  return { first: f ? f[0].toUpperCase() + f.slice(1) : "", initial: i ? i[0].toUpperCase() + i.slice(1).toLowerCase() : "" };
+}
+
+// Zähler aktualisieren und Speichern erst freigeben, wenn alles da ist (inkl. mind. MIN Herzen)
+function edCheck() {
+  if (!ed) return;
+  const n = ed.likes.size, fehlt = Math.max(0, MIN - n);
+  let ok = n >= MIN;
+  if (!ed.id) {
+    const c = edName(); ed.first = c.first; ed.initial = c.initial;
+    ok = ok && !!(c.first && c.initial && ed.g);
+    const dup = c.first && c.initial && Object.values(EV.people || {}).some((p) => p.first === c.first && p.initial === c.initial);
+    $("#edDup").textContent = dup ? `${c.first} ${c.initial}. gibt es schon – nimm zwei Buchstaben vom Nachnamen.` : "";
+  }
+  $("#edCount").innerHTML = `<span class="heart">♥</span> ${n}${fehlt ? ` · noch ${fehlt} bis ${MIN}` : ""}`;
+  $("[data-act=edsave]").disabled = !ok;
+}
+
+function edSave() {
+  if (!ed || ed.likes.size < MIN) return;
+  const likes = {}; ed.likes.forEach((s) => (likes[s] = true));
+  if (ed.id) {
+    if (!(EV.people || {})[ed.id]) { alert("Diese Person wurde inzwischen entfernt."); closeEditor(); return; }
+    Store.update({ ["people/" + ed.id + "/likes"]: likes, ["people/" + ed.id + "/ready"]: true });
+  } else {
+    if (!ed.first || !ed.initial || !ed.g) return;
+    Store.update({ ["people/" + newId()]: { first: ed.first, initial: ed.initial, g: ed.g, ready: true, sung: 0, likes, joinedAt: Date.now(), manual: true } });
+  }
+  closeEditor();
 }
 
 // Offline bestätigt Firebase den Schreibvorgang erst später. Der lokale Stand ist
@@ -213,6 +313,13 @@ const ACT = {
   bots: () => Store.update(botUpdates(20)),
   delbots: () => { const u = {}; Object.entries(EV.people || {}).forEach(([id, p]) => { if (p.test) u["people/" + id] = null; }); if (Object.keys(u).length) Store.update(u); },
   reset: () => { if (confirm("Wirklich ALLES löschen (Singles, Herzen, Setlist)?")) Store.reset(); },
+  // Person von Hand eintragen / Herzen bearbeiten
+  addp: () => openEditor(null),
+  hearts: (b) => openEditor(b.dataset.id),
+  edg: (b) => { if (!ed) return; ed.g = b.dataset.g; document.querySelectorAll("[data-act=edg]").forEach((x) => x.setAttribute("aria-pressed", x === b)); edCheck(); },
+  edsong: (b) => { if (!ed) return; const sid = b.dataset.sid; if (ed.likes.has(sid)) ed.likes.delete(sid); else ed.likes.add(sid); b.setAttribute("aria-pressed", ed.likes.has(sid)); edCheck(); },
+  edsave: edSave,
+  edclose: () => closeEditor(),
 };
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-act]"); if (!b || b.disabled) return; ACT[b.dataset.act](b); });
 </script>
